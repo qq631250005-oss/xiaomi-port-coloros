@@ -4,11 +4,8 @@ cd work
 
 PACK_MODE="${PACK_MODE:-zip}"
 SUPER_SIZE="${SUPER_SIZE:-8589934592}"
-# 超出目标 super 容量而必顶跳过的供体分区（zizhan super 只有 9.1GB）
 SKIP_PARTS="${SKIP_PARTS:-my_stock}"
-# 装不下时按这个顺序继续跳过（从最不重要的开始）
 DROP_ORDER="my_bigball my_heytap my_carrier my_product"
-# Release 单文件上限 2GB，超过就分卷
 PART_BYTES=1900000000
 OUT=output
 mkdir -p "$OUT"
@@ -87,7 +84,6 @@ build_super() {
     TOTAL=$((TOTAL + $(to_mb "$img")))
   done
 
-  # 装不下就从 DROP_ORDER 里从头砍，直到留出 2% + 100MB 余量
   LIMIT=$((SUPER_SIZE/1024/1024))
   LIMIT=$((LIMIT - LIMIT/50 - 100))
   if [ "$TOTAL" -gt "$LIMIT" ]; then
@@ -117,7 +113,6 @@ build_super() {
   echo ">>> super 分区计划（共 $TOTAL MB）"
   for p in "${PARTITIONS[@]}"; do echo "    $p: $(to_mb "coloros/$p.img") MB"; done
 
-  # 每个分区按其实际大小分配（留 2% + 1MB），组大小等于设备容量
   LPM_ARGS=(
     --device-size="$SUPER_SIZE"
     --metadata-size=65536
@@ -128,7 +123,6 @@ build_super() {
     --output="$OUT/${IMG_BASE}-super.img"
   )
   for p in "${PARTITIONS[@]}"; do
-    MB=$(to_mb "coloros/$p.img")
     BYTES=$(stat -c %s "coloros/$p.img")
     SZ=$((BYTES + BYTES/50 + 1048576))
     LPM_ARGS+=(--partition="$p:readonly:$SZ:qti_dynamic_partitions_a")
@@ -140,12 +134,15 @@ build_super() {
   SZ=$(stat -c %s "$SUPER_OUT")
   echo ">>> super.img: $((SZ/1024/1024)) MB"
 
-  # Release 单文件上限 2GB，超出自动分卷
+  # Release 单文件上限 2GB：超了就切分卷，且保留 .img 后缀让 Release 的 *.img 担当
   if [ "$SZ" -gt "$PART_BYTES" ]; then
-    split -b 1800M -d -a 2 "$SUPER_OUT" "${SUPER_OUT}.part"
+    split -b 1800M -d -a 2 "$SUPER_OUT" "${OUT}/${IMG_BASE}-super-part"
     rm -f "$SUPER_OUT"
-    echo ">>> 已切分为分卷（每卷 1.8GB），刷机前需合并："
-    ls -1 "$OUT" | grep -- "${IMG_BASE}-super.img.part" | while read -r x; do echo "    $x"; done
+    for f in "${OUT}/${IMG_BASE}-super-part"[0-9][0-9]; do
+      if [ -f "$f" ]; then mv "$f" "$f.img"; fi
+    done
+    echo ">>> 已切分为分卷，刷机前需合并（Windows：copy /b 各分卷）"
+    ls -1 "$OUT" | grep "${IMG_BASE}-super-part"
   fi
 }
 

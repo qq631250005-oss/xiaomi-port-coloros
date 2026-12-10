@@ -4,34 +4,30 @@ on:
   workflow_dispatch:
     inputs:
       base_rom_url:
-        description: 'MIUI/澎湃底包直链'
         required: false
         default: 'https://cdnorg.d.miui.com/OS3.0.9.0.VLRCNXM/zizhan-ota_full-OS3.0.9.0.VLRCNXM-user-15.0-30ba6b19a5.zip'
       coloros_url:
-        description: 'ColorOS 移植包直链'
         required: false
         default: 'https://gauss-opexcostmanual-cn.allawnfs.com/component-ota/25/10/15/d28d6b144efd405697c47aebfa3f6ef1.zip'
       kernel_source_repo:
-        description: '内核源码仓库地址'
         required: false
         default: 'LineageOS/android_kernel_xiaomi_sm8450'
       kernel_branch:
-        description: '内核分支'
         required: false
         default: 'lineage-24.0'
       defconfig_name:
-        description: 'defconfig 名'
         required: false
         default: 'gki_defconfig'
       device_tree_repo:
-        description: '设备树仓库地址'
         required: false
         default: 'LineageOS/android_device_xiaomi_zizhan'
-  # 提交 run-port.flag 即可触发，无需点页面
   push:
     branches: [main]
     paths:
       - 'run-port.flag'
+
+permissions:
+  contents: write
 
 jobs:
   port:
@@ -42,18 +38,15 @@ jobs:
       COLOROS_URL: ${{ inputs.coloros_url || 'https://gauss-opexcostmanual-cn.allawnfs.com/component-ota/25/10/15/d28d6b144efd405697c47aebfa3f6ef1.zip' }}
       KREPO: ${{ inputs.kernel_source_repo || 'LineageOS/android_kernel_xiaomi_sm8450' }}
       KBRANCH: ${{ inputs.kernel_branch || 'lineage-24.0' }}
-      DEFCONFIG: ${{ inputs.defconfig_name || 'gki_defconfig' }}
-      DTREE: ${{ inputs.device_tree_repo || 'LineageOS/android_device_xiaomi_zizhan' }}
 
     steps:
       - uses: actions/checkout@v4
 
       - name: 读取配置
         run: |
-          python3 << 'PYEOF'
+          python3 - << 'PYEOF'
           import yaml, os
-          with open('.github/workflows/port-config.yml') as f:
-              cfg = yaml.safe_load(f)
+          cfg = yaml.safe_load(open('.github/workflows/port-config.yml'))
           with open(os.environ['GITHUB_ENV'], 'a') as f:
               def walk(prefix, d):
                   for k, v in d.items():
@@ -69,8 +62,8 @@ jobs:
         run: |
           sudo apt update
           sudo apt install -y python3 python3-pip unzip zip aria2 \
-            android-sdk-libsparse-utils erofs-utils simg2img img2simg \
-            brotli lz4 xz-utils u-boot-tools
+            android-sdk-libsparse-utils android-sdk-ext4-utils erofs-utils \
+            simg2img img2simg brotli lz4 xz-utils
           pip3 install protobuf pyyaml
 
       - name: 缓存键
@@ -94,27 +87,6 @@ jobs:
           KERNEL_SOURCE_REPO: ${{ env.KREPO }}
           KERNEL_BRANCH: ${{ env.KBRANCH }}
         run: bash scripts/analyze-kernel.sh
-
-      - name: 集成 Root
-        if: env.CFG_ROOT_ENABLE == 'true'
-        env:
-          ENABLE_ROOT: ${{ env.CFG_ROOT_ENABLE }}
-          ROOT_TYPE: ${{ env.CFG_ROOT_TYPE }}
-          ROOT_VERSION: ${{ env.CFG_ROOT_VERSION }}
-          KERNEL_SOURCE_REPO: ${{ env.KREPO }}
-          KERNEL_BRANCH: ${{ env.KBRANCH }}
-          DEFCONFIG_NAME: ${{ env.DEFCONFIG }}
-        run: bash scripts/integrate-root.sh
-
-      - name: 编译内核
-        if: env.CFG_ROOT_ENABLE == 'true' && env.ROOT_INTEGRATED == 'true'
-        env:
-          ROOT_TYPE: ${{ env.CFG_ROOT_TYPE }}
-          KERNEL_SOURCE_REPO: ${{ env.KREPO }}
-          DEFCONFIG_NAME: ${{ env.DEFCONFIG }}
-          DEVICE_MODEL: ${{ env.CFG_DEVICE_MODEL }}
-          SYSTEM_NAME: ${{ env.CFG_DEVICE_SYSTEM_NAME }}
-        run: bash scripts/build-kernel.sh
 
       - name: 合并分区
         run: bash scripts/merge-partitions.sh
@@ -174,48 +146,21 @@ jobs:
 
       - name: 打包
         env:
-          PACK_MODE: ${{ env.CFG_PACK_MODE }}
-          SUPER_SIZE: ${{ env.CFG_PACK_SUPER_SIZE }}
+          SKIP_PARTS: 'my_stock'
           DEVICE_MODEL: ${{ env.CFG_DEVICE_MODEL }}
           SYSTEM_NAME: ${{ env.CFG_DEVICE_SYSTEM_NAME }}
         run: bash scripts/pack.sh
 
       - name: 验证镜像
-        id: verify1
         continue-on-error: true
         run: bash scripts/verify.sh
-
-      - name: 分析日志并自动修复
-        if: steps.verify1.outcome == 'failure'
-        run: bash scripts/analyze-and-fix.sh
-
-      - name: 重新打包
-        if: steps.verify1.outcome == 'failure' && env.NEED_REPACK == 'true'
-        env:
-          PACK_MODE: ${{ env.CFG_PACK_MODE }}
-          SUPER_SIZE: ${{ env.CFG_PACK_SUPER_SIZE }}
-          DEVICE_MODEL: ${{ env.CFG_DEVICE_MODEL }}
-          SYSTEM_NAME: ${{ env.CFG_DEVICE_SYSTEM_NAME }}
-        run: bash scripts/pack.sh
-
-      - name: 二次验证
-        id: verify2
-        if: steps.verify1.outcome == 'failure' && env.NEED_REPACK == 'true'
-        continue-on-error: true
-        run: bash scripts/verify.sh
-
-      - name: 回滚
-        if: steps.verify2.outcome == 'failure' && env.ROLLBACK_NEEDED == 'true'
-        run: bash scripts/rollback-fix.sh
 
       - name: 上传到 Release
-        if: env.CFG_UPLOAD_RELEASE == 'true'
-        uses: softprops/action-gh-release@v1
+        uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.CFG_DEVICE_MODEL }}-${{ env.CFG_DEVICE_SYSTEM_NAME }}-${{ github.run_number }}
           name: "${{ env.CFG_DEVICE_MODEL }} ${{ env.CFG_DEVICE_SYSTEM_NAME }} #${{ github.run_number }}"
           files: |
             work/output/*.img
-            work/output/*.zip
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

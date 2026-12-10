@@ -61,9 +61,14 @@ declare -A DEBLOAT_MAP=(
 
 for var in "${!DEBLOAT_MAP[@]}"; do
   value="${!var:-false}"
-  [ "$value" != "true" ] && continue
+  if [ "$value" != "true" ]; then
+    continue
+  fi
   for p in ${DEBLOAT_MAP[$var]}; do
-    [ -d "coloros/$p" ] && rm -rf "coloros/$p" && echo "  已删除: $p"
+    if [ -d "coloros/$p" ]; then
+      rm -rf "coloros/$p"
+      echo "  已删除: $p"
+    fi
   done
 done
 

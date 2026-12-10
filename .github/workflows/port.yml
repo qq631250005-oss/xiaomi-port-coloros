@@ -58,12 +58,14 @@ jobs:
               walk("", cfg)
           PYEOF
 
+      # 包名不一定存在，逐个装，单个失败不影响整体
       - name: 安装依赖
         run: |
           sudo apt update
-          sudo apt install -y python3 python3-pip unzip zip aria2 \
-            android-sdk-libsparse-utils android-sdk-ext4-utils erofs-utils \
-            simg2img img2simg brotli lz4 xz-utils
+          for p in python3 python3-pip unzip zip aria2 android-sdk-libsparse-utils \
+                   erofs-utils simg2img img2simg brotli lz4 xz-utils; do
+            sudo apt install -y "$p" || echo "跳过 $p"
+          done
           pip3 install protobuf pyyaml
 
       - name: 缓存键

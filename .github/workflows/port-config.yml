@@ -4,13 +4,13 @@
 
 device:
   # 机型代号
-  model: "cannon"
+  model: "zizhan"
   # 系统名
   system_name: "ColorOS"
   # 挖孔坐标（留空跳过）
   punch_hole_position: ""
   # 芯片平台（留空自动检测）
-  soc_model: ""
+  soc_model: "SM8475"
   # 序列号（留空自动读取）
   serial_no: ""
 
@@ -23,14 +23,14 @@ root:
   version: ""
 
 kernel_patch:
-  # MTK BPF 补丁（4.14/4.19 必开）
-  enable_bpf: true
+  # MTK BPF 补丁（4.14/4.19 必开，高通必须关）
+  enable_bpf: false
 
 pack:
   # 打包模式：zip / super / both
   mode: "both"
-  # super 分区大小（字节）
-  super_size: "8589934592"
+  # super 分区大小（字节）— zizhan 实测 0x220000000
+  super_size: "9126805504"
 
 debloat:
   ad: true
@@ -88,4 +88,4 @@ upload:
   release: true
   r2: false
   alist: false
-  artifact: false
+  artifact: true

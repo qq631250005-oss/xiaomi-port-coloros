@@ -4,6 +4,8 @@ cd work
 
 PACK_MODE="${PACK_MODE:-zip}"
 SUPER_SIZE="${SUPER_SIZE:-8589934592}"
+# 超出目标 super 容量而必顶跳过的供体分区（zizhan super 只有 9.1GB）
+SKIP_PARTS="${SKIP_PARTS:-my_stock}"
 OUT=output
 mkdir -p "$OUT"
 KERNEL_HAS_EROFS="${KERNEL_HAS_EROFS:-true}"
@@ -21,6 +23,7 @@ pack_partitions() {
   for dir in */; do
     name="${dir%/}"
     case "$name" in merged_my|output|META-INF) continue ;; esac
+    case " $SKIP_PARTS " in *" $name "*) echo ">>> 跳过 $name（超出 super 容量）"; continue ;; esac
     [ -d "$name" ] || continue
     [ -f "$name.img" ] && continue
     echo ">>> 打包 $name"
@@ -71,6 +74,7 @@ build_super() {
   for img in coloros/*.img; do
     name=$(basename "$img" .img)
     case "$name" in super|vbmeta|boot|dtbo) continue ;; esac
+    case " $SKIP_PARTS " in *" $name "*) continue ;; esac
     PARTITIONS+=("$name")
   done
   LPM_ARGS=(

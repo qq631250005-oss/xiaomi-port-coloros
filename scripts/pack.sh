@@ -13,12 +13,12 @@ dump_logs() {
   cd "${GITHUB_WORKSPACE:-..}" 2> /dev/null
   {
     echo "run=$GITHUB_RUN_ID step=pack exit=$rc"
+    echo "=== 命令回溯 ==="
+    echo "LINENO=$LINENO BASH_COMMAND=$BASH_COMMAND"
     echo "=== 执行日志尾部 ==="
     tail -150 "work/$EXEC_LOG" 2> /dev/null
     for f in work/$LOG_DIR/*.log; do
-      [ -f "$f" ] || continue
-      echo "=== $f ==="
-      tail -40 "$f" 2> /dev/null
+      if [ -f "$f" ]; then echo "=== $f ==="; tail -40 "$f" 2> /dev/null; fi
     done
     echo "=== output ==="
     ls -lh work/output 2> /dev/null
@@ -27,8 +27,8 @@ dump_logs() {
   } > pack-fail.log 2>&1
   git add pack-fail.log 2> /dev/null
   git -c user.email=actions@github.com -c user.name=actions commit -m "log: pack 失败诊断 $GITHUB_RUN_ID" > /dev/null 2>&1
-  git push > /dev/null 2>&1
-  echo "!!! pack 失败 exit=$rc，日志已写入 pack-fail.log"
+  git push origin HEAD:main > /dev/null 2>&1
+  echo "!!! pack 失败 exit=$rc"
 }
 trap 'dump_logs' ERR
 
@@ -51,7 +51,11 @@ if command -v mkfs.erofs > /dev/null 2>&1; then
   T=$(mktemp -d)
   mkdir -p "$T/x"
   echo t > "$T/x/f"
-  if mkfs.erofs -b 4096 "$T/a.img" "$T/x" > "$T/a.log" 2>&1; then EROFS=1; else echo ">>> 基础 erofs 测试失败: $(tail -3 "$T/a.log")"; fi
+  if mkfs.erofs -b 4096 "$T/a.img" "$T/x" > "$T/a.log" 2>&1; then
+    EROFS=1
+  else
+    echo ">>> 基础 erofs 测试失败: $(tail -3 "$T/a.log")"
+  fi
   if [ "$EROFS" = "1" ]; then
     if mkfs.erofs -b 4096 --mount-point=/x "$T/b.img" "$T/x" > /dev/null 2>&1; then MP=1; fi
     if mkfs.erofs -b 4096 -T 1230768000 "$T/c.img" "$T/x" > /dev/null 2>&1; then TS=1; fi
@@ -65,26 +69,35 @@ if ! command -v make_ext4fs > /dev/null 2>&1; then
 fi
 echo ">>> super=$((SUPER_SIZE/1024/1024))MB skip=[$SKIP_PARTS]"
 
+echo ">>> coloros 目录内容:"
+ls -1 coloros | head -60
+
 cd coloros
 for dir in */; do
   name="${dir%/}"
   case "$name" in merged_my|output|META-INF) continue ;; esac
   case " $SKIP_PARTS " in *" $name "*) echo ">>> 跳过 $name"; continue ;; esac
-  [ -d "$name" ] || continue
-  [ -f "$name.img" ] && continue
+  if [ ! -d "$name" ]; then continue; fi
+  if [ -f "$name.img" ]; then continue; fi
   echo ">>> 打包 $name"
   ok=0
   if [ "$EROFS" = "1" ]; then
     A=(-b 4096)
-    [ "$TS" = "1" ] && A+=(-T 1230768000)
-    [ "$MP" = "1" ] && A+=("--mount-point=/$name")
-    [ "$LZ" = "1" ] && A+=(-zlz4)
+    if [ "$TS" = "1" ]; then A+=(-T 1230768000); fi
+    if [ "$MP" = "1" ]; then A+=("--mount-point=/$name"); fi
+    if [ "$LZ" = "1" ]; then A+=(-zlz4); fi
     echo "    参数: ${A[*]}"
-    if mkfs.erofs "${A[@]}" "$name.img" "$name" > "../$LOG_DIR/$name.log" 2>&1; then ok=1; fi
-    if [ "$ok" = "0" ]; then echo "    erofs 失败: $(tail -3 "../$LOG_DIR/$name.log")"; fi
+    if mkfs.erofs "${A[@]}" "$name.img" "$name" > "../$LOG_DIR/$name.log" 2>&1; then
+      ok=1
+    else
+      echo "    erofs 失败: $(tail -3 "../$LOG_DIR/$name.log")"
+    fi
   fi
   if [ "$ok" = "0" ]; then
-    if ! command -v make_ext4fs > /dev/null 2>&1; then echo "!!! $name: 无 erofs 且无 make_ext4fs"; exit 1; fi
+    if ! command -v make_ext4fs > /dev/null 2>&1; then
+      echo "!!! $name: 无 erofs 且无 make_ext4fs"
+      exit 1
+    fi
     SIZE_MB=$(($(du -sk "$name" | cut -f1) / 1024 + 100))
     make_ext4fs -s -l "${SIZE_MB}M" -a "/$name" "$name.img" "$name"
   fi
@@ -92,16 +105,19 @@ for dir in */; do
 done
 cd ..
 
-PARTITIONS=(); TOTAL=0
+echo ">>> 统计分区"
+PARTITIONS=()
+TOTAL=0
 for img in coloros/*.img; do
-  [ -f "$img" ] || continue
+  if [ ! -f "$img" ]; then continue; fi
   name=$(basename "$img" .img)
   case "$name" in super|vbmeta*|boot|dtbo|vendor_boot|recovery) continue ;; esac
   case " $SKIP_PARTS " in *" $name "*) continue ;; esac
   PARTITIONS+=("$name")
   TOTAL=$((TOTAL + $(to_mb "$img")))
 done
-LIMIT=$((SUPER_SIZE/1024/1024)); LIMIT=$((LIMIT - LIMIT/50 - 100))
+LIMIT=$((SUPER_SIZE/1024/1024))
+LIMIT=$((LIMIT - LIMIT/50 - 100))
 if [ "$TOTAL" -gt "$LIMIT" ]; then
   echo ">>> $TOTAL MB > $LIMIT MB，自动跳过次要分区"
   for drop in $DROP_ORDER; do
@@ -112,7 +128,7 @@ if [ "$TOTAL" -gt "$LIMIT" ]; then
     PARTITIONS=("${NEW[@]}")
     TOTAL=0
     for p in "${PARTITIONS[@]}"; do TOTAL=$((TOTAL + $(to_mb "coloros/$p.img"))); done
-    [ "$TOTAL" -le "$LIMIT" ] && break
+    if [ "$TOTAL" -le "$LIMIT" ]; then break; fi
   done
 fi
 if [ "$TOTAL" -gt "$LIMIT" ]; then
@@ -139,10 +155,14 @@ echo ">>> super.img $((SZ/1024/1024)) MB"
 if [ "$SZ" -gt "$PART_BYTES" ]; then
   split -b 1800M -d -a 2 "$SUPER_OUT" "${OUT}/${IMG_BASE}-super-part"
   rm -f "$SUPER_OUT"
-  for f in "${OUT}/${IMG_BASE}-super-part"[0-9][0-9]; do [ -f "$f" ] && mv "$f" "$f.img"; done
+  for f in "${OUT}/${IMG_BASE}-super-part"[0-9][0-9]; do
+    if [ -f "$f" ]; then mv "$f" "$f.img"; fi
+  done
   echo ">>> 已切分卷"
   ls -1 "$OUT" | grep "${IMG_BASE}-super-part" || true
 fi
-if [ -f "coloros/system.img" ]; then cp "coloros/system.img" "$OUT/${IMG_BASE}-system.img"; fi
+if [ -f "coloros/system.img" ]; then
+  cp "coloros/system.img" "$OUT/${IMG_BASE}-system.img"
+fi
 echo ">>> 打包完成"
 ls -lh "$OUT"

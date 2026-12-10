@@ -56,6 +56,17 @@ jobs:
             brotli lz4 xz-utils u-boot-tools
           pip3 install protobuf pyyaml
 
+      # 缓存键：按底包直链的 sha256 前 12 位，同一底包不会重下
+      - name: 缓存键
+        id: keys
+        run: echo "base=$(printf '%s' '${{ inputs.base_rom_url }}' | sha256sum | cut -c1-12)" >> $GITHUB_OUTPUT
+
+      - name: 恢复底包缓存
+        uses: actions/cache@v4
+        with:
+          path: work/download/base.zip
+          key: base-rom-${{ steps.keys.outputs.base }}
+
       - name: 下载固件
         run: bash scripts/download.sh "${{ inputs.base_rom_url }}" "${{ inputs.coloros_url }}"
 

@@ -15,20 +15,21 @@ device:
   serial_no: ""
 
 root:
-  # 是否集成 KernelSU
-  enable: true
+  # 先不开 Root：跳过内核编译（省 40 分钟，且避开 defconfig 不合并 vendor 片段的坑）
+  # 用 zizhan 现有 boot/vendor_boot（Lineage 已验证可启动），只换 super
+  enable: false
   # Root 方案：kernelsu-next / kernelsu
   type: "kernelsu-next"
   # KernelSU 版本（留空用最新）
   version: ""
 
 kernel_patch:
-  # MTK BPF 补丁（4.14/4.19 必开，高通必须关）
+  # MTK BPF 补丁（高通必须关）
   enable_bpf: false
 
 pack:
   # 打包模式：zip / super / both
-  mode: "both"
+  mode: "super"
   # super 分区大小（字节）— zizhan 实测 0x220000000
   super_size: "9126805504"
 
@@ -54,7 +55,7 @@ debloat:
 
 replace:
   browser:
-    enable: true
+    enable: false
     url: "https://github.com/viayoo/ViaBrowser/releases/latest/download/ViaBrowser.apk"
     package: "mark.via"
   gallery:
@@ -67,7 +68,7 @@ replace:
     package: "me.zhanghai.android.files"
 
 fix:
-  openid: false
+  openid: true
   selinux: false
   audio: false
   vibrator: false

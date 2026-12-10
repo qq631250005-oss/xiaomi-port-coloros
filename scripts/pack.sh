@@ -14,12 +14,13 @@ dump_logs() {
   local rc=$?
   trap - ERR
   set +e
-  err "pack-exit" "pack.sh 退出码 $rc，行号 $LINENO，命令: $BASH_COMMAND"
+  err "pack-exit" "退出码 $rc | 行 $LINENO | 命令: ${BASH_COMMAND:0:300}"
   local i=0
   while IFS= read -r line; do
     i=$((i + 1))
-    if [ "$i" -le 6 ]; then err "log$i" "${line:0:900}"; fi
-  done <<< "$(tail -6 "$EXEC_LOG" 2> /dev/null)"
+    [ -z "$line" ] && continue
+    err "L$i" "${line:0:800}"
+  done <<< "$(tail -5 "$EXEC_LOG" 2> /dev/null)"
   exit "$rc"
 }
 trap 'dump_logs' ERR
@@ -35,19 +36,18 @@ SYSTEM_NAME="${CFG_DEVICE_SYSTEM_NAME:-${SYSTEM_NAME:-ColorOS}}"
 IMG_BASE="${DEVICE}-${SYSTEM_NAME}-A${ANDROID_VER:-15}-$(date +%y%m%d)"
 to_mb() { echo $(( ($(stat -c %s "$1" 2> /dev/null || echo 0) + 1048575) / 1048576 )); }
 
-note "env" "super=$((SUPER_SIZE/1024/1024))MB skip=[$SKIP_PARTS] mode=${PACK_MODE:-super}"
-note "dirs" "$(ls -1 coloros 2> /dev/null | tr '\n' ' ' | cut -c1-800)"
+note "env" "super=$((SUPER_SIZE/1024/1024))MB skip=[$SKIP_PARTS]"
 
 EROFS=0; MP=0; TS=0; LZ=0
 if command -v mkfs.erofs > /dev/null 2>&1; then
-  note "erofs-ver" "$(mkfs.erofs -V 2>&1 | head -1 | cut -c1-200)"
+  note "erofs-ver" "$(mkfs.erofs -V 2>&1 | head -1 | cut -c1-150)"
   T=$(mktemp -d)
   mkdir -p "$T/x"
   echo t > "$T/x/f"
   if mkfs.erofs -b 4096 "$T/a.img" "$T/x" > "$T/a.log" 2>&1; then
     EROFS=1
   else
-    err "erofs-probe" "$(tail -3 "$T/a.log" | tr '\n' ' ' | cut -c1-800)"
+    err "erofs-probe" "$(tail -3 "$T/a.log" | tr '\n' ' ' | cut -c1-600)"
   fi
   if [ "$EROFS" = "1" ]; then
     if mkfs.erofs -b 4096 --mount-point=/x "$T/b.img" "$T/x" > /dev/null 2>&1; then MP=1; fi
@@ -60,19 +60,13 @@ else
 fi
 note "erofs-cap" "erofs=$EROFS mp=$MP ts=$TS lz4=$LZ"
 
-if [ ! -f /tmp/.ext4ok ]; then
-  sudo apt-get install -y android-sdk-ext4-utils > "$LOG_DIR/ext4.log" 2>&1 || true
-  touch /tmp/.ext4ok
-fi
-if command -v make_ext4fs > /dev/null 2>&1; then note "ext4" "make_ext4fs 可用"; else warn "ext4" "make_ext4fs 不可用"; fi
-
 cd coloros
 for dir in */; do
   name="${dir%/}"
   case "$name" in merged_my|output|META-INF) continue ;; esac
   case " $SKIP_PARTS " in *" $name "*) continue ;; esac
   if [ ! -d "$name" ]; then continue; fi
-  if [ -f "$name.img" ]; then note "pk-$name" "已存在 img，跳过"; continue; fi
+  if [ -f "$name.img" ]; then echo ">>> $name.img 已存在，跳过"; continue; fi
   ok=0
   if [ "$EROFS" = "1" ]; then
     A=(-b 4096)
@@ -81,18 +75,18 @@ for dir in */; do
     if [ "$LZ" = "1" ]; then A+=(-zlz4); fi
     if mkfs.erofs "${A[@]}" "$name.img" "$name" > "../$LOG_DIR/$name.log" 2>&1; then
       ok=1
-      note "pk-$name" "erofs ok $(to_mb "$name.img")MB args=${A[*]}"
+      echo ">>> erofs OK $name ($(to_mb "$name.img")MB)"
     else
-      err "pk-$name" "erofs 失败: $(tail -2 "../$LOG_DIR/$name.log" | tr '\n' ' ' | cut -c1-700)"
+      err "pk-$name" "erofs 失败: $(tail -2 "../$LOG_DIR/$name.log" | tr '\n' ' ' | cut -c1-600)"
     fi
   fi
   if [ "$ok" = "0" ]; then
     if command -v make_ext4fs > /dev/null 2>&1; then
       SIZE_MB=$(($(du -sk "$name" | cut -f1) / 1024 + 100))
       if make_ext4fs -s -l "${SIZE_MB}M" -a "/$name" "$name.img" "$name" > "../$LOG_DIR/$name.ext4.log" 2>&1; then
-        note "pk-$name" "ext4 ok ${SIZE_MB}MB"
+        echo ">>> ext4 OK $name (${SIZE_MB}MB)"
       else
-        err "pk-$name" "ext4 失败: $(tail -2 "../$LOG_DIR/$name.ext4.log" | tr '\n' ' ' | cut -c1-700)"
+        err "pk-$name" "ext4 失败: $(tail -2 "../$LOG_DIR/$name.ext4.log" | tr '\n' ' ' | cut -c1-600)"
         exit 1
       fi
     else
@@ -115,12 +109,11 @@ for img in coloros/*.img; do
 done
 LIMIT=$((SUPER_SIZE/1024/1024))
 LIMIT=$((LIMIT - LIMIT/50 - 100))
-plan() { local s=""; local p; for p in "${PARTITIONS[@]}"; do s="$s $p:$(to_mb "coloros/$p.img")MB"; done; echo "$s"; }
 if [ "$TOTAL" -gt "$LIMIT" ]; then
   for drop in $DROP_ORDER; do
     NEW=()
     for p in "${PARTITIONS[@]}"; do
-      if [ "$p" = "$drop" ]; then warn "drop" "跳过 $p"; else NEW+=("$p"); fi
+      if [ "$p" = "$drop" ]; then echo ">>> 跳过 $p"; else NEW+=("$p"); fi
     done
     PARTITIONS=("${NEW[@]}")
     TOTAL=0
@@ -128,7 +121,9 @@ if [ "$TOTAL" -gt "$LIMIT" ]; then
     if [ "$TOTAL" -le "$LIMIT" ]; then break; fi
   done
 fi
-note "plan" "共 $TOTAL MB / 限 $LIMIT MB |$(plan | cut -c1-900)"
+PLAN=""
+for p in "${PARTITIONS[@]}"; do PLAN="$PLAN $p:$(to_mb "coloros/$p.img")"; done
+note "plan" "$TOTAL/$LIMIT MB |${PLAN:0:850}"
 if [ "$TOTAL" -gt "$LIMIT" ]; then
   err "plan-over" "$TOTAL > $LIMIT"
   exit 1
@@ -142,11 +137,10 @@ for p in "${PARTITIONS[@]}"; do
   SZ=$((B + B/50 + 1048576))
   LPM+=(--partition="$p:readonly:$SZ:qti_dynamic_partitions_a" --image="$p=coloros/$p.img")
 done
-note "lpmake" "开始，${#PARTITIONS[@]} 个分区"
 if lpmake "${LPM[@]}" > "$LOG_DIR/lpmake.log" 2>&1; then
   note "lpmake" "成功"
 else
-  err "lpmake" "$(tail -3 "$LOG_DIR/lpmake.log" | tr '\n' ' ' | cut -c1-800)"
+  err "lpmake" "$(tail -3 "$LOG_DIR/lpmake.log" | tr '\n' ' ' | cut -c1-700)"
   exit 1
 fi
 
@@ -159,7 +153,7 @@ if [ "$SZ" -gt "$PART_BYTES" ]; then
   for f in "${OUT}/${IMG_BASE}-super-part"[0-9][0-9]; do
     if [ -f "$f" ]; then mv "$f" "$f.img"; fi
   done
-  note "split" "已分卷 $(ls -1 "$OUT" | grep -c "super-part" || true) 个"
+  note "split" "已分卷为 $(ls -1 "$OUT" | grep -c "super-part" || true) 个"
 fi
 if [ -f "coloros/system.img" ]; then cp "coloros/system.img" "$OUT/${IMG_BASE}-system.img"; fi
 note "done" "$(ls -1 "$OUT" | tr '\n' ' ' | cut -c1-800)"

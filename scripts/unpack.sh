@@ -17,7 +17,7 @@ ensure_tools() {
   fi
 }
 
-# 需要改 fstab 的分区：解包后删掉原 img，让 pack.sh 用修改过的目录重新打包
+# 要改 fstab 的分区：只对 coloros（供体）解成目录并删掉原 img，让 pack.sh 重新打包
 REPACK_PARTS="${REPACK_PARTS:-vendor odm}"
 
 unpack_rom() {
@@ -39,6 +39,12 @@ unpack_rom() {
   for img in *.img; do
     [ -f "$img" ] || continue
     base="${img%.img}"
+
+    # 底包只需保留原 img（后面只取 apex / group / passwd），不必全面解包
+    if [ "$name" = "base" ] && [ "$base" != "vendor" ] && [ "$base" != "system_ext" ] && [ "$base" != "system" ]; then
+      continue
+    fi
+
     # 目录名必须是分区名（原脚本用 $img.dir，pack.sh 会拼出 vendor.img.dir.img 这种废镜像）
     rm -rf "$base"
     # 用 root 解包才能保留 security.selinux xattr；再还给当前用户，便于后续 sed 修改
@@ -50,12 +56,14 @@ unpack_rom() {
       continue
     fi
 
-    case " $REPACK_PARTS " in
-      *" $base "*)
-        echo ">>> $base 将重新打包（需改 fstab）"
-        rm -f "$img"
-        ;;
-    esac
+    if [ "$name" = "coloros" ]; then
+      case " $REPACK_PARTS " in
+        *" $base "*)
+          echo ">>> $base 将重新打包（需改 fstab）"
+          rm -f "$img"
+          ;;
+      esac
+    fi
   done
   cd ..
 }

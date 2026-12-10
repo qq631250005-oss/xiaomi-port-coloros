@@ -15,7 +15,6 @@ ensure_tools() {
     sudo apt install -y android-sdk-libsparse-utils > /dev/null 2>&1 || true
     command -v lpunpack > /dev/null 2>&1 || echo ">>> 提示: lpunpack 不可用（payload 包不需要）"
   fi
-  payload-dumper-go --version || true
 }
 
 # 需要改 fstab 的分区：解包后删掉原 img，让 pack.sh 用修改过的目录重新打包
@@ -42,18 +41,22 @@ unpack_rom() {
     base="${img%.img}"
     # 目录名必须是分区名（原脚本用 $img.dir，pack.sh 会拼出 vendor.img.dir.img 这种废镜像）
     rm -rf "$base"
-    fsck.erofs --extract="$base" "$img" > /dev/null 2>&1 || echo ">>> $img 不是 erofs，保留原镜像"
+    # 用 root 解包才能保留 security.selinux xattr；再还给当前用户，便于后续 sed 修改
+    if sudo fsck.erofs --extract="$base" "$img" > /dev/null 2>&1; then
+      sudo chown -R "$(id -u):$(id -g)" "$base"
+    else
+      echo ">>> $img 不是 erofs，保留原镜像"
+      rm -rf "$base"
+      continue
+    fi
 
     case " $REPACK_PARTS " in
       *" $base "*)
-        if [ -d "$base" ]; then
-          echo ">>> $base 将重新打包（需要改 fstab）"
-          rm -f "$img"
-        fi
+        echo ">>> $base 将重新打包（需改 fstab）"
+        rm -f "$img"
         ;;
     esac
   done
-  du -sh . 2> /dev/null || true
   cd ..
 }
 
@@ -61,6 +64,5 @@ ensure_tools
 unpack_rom base
 unpack_rom coloros
 
-echo ">>> base:"; ls -1 base/*.img 2> /dev/null | head -40 || true
-echo ">>> coloros:"; ls -1 coloros/*.img 2> /dev/null | head -40 || true
-echo ">>> 待重打包目录:"; ls -d coloros/vendor coloros/odm 2> /dev/null || true
+echo ">>> coloros 镜像: "; ls -1 coloros/*.img 2> /dev/null | head -40 || true
+echo ">>> 待重打包目录: "; ls -d coloros/vendor coloros/odm 2> /dev/null || true

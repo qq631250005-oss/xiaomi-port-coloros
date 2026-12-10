@@ -5,28 +5,45 @@ on:
     inputs:
       base_rom_url:
         description: 'MIUI/澎湃底包直链'
-        required: true
+        required: false
+        default: 'https://cdnorg.d.miui.com/OS3.0.9.0.VLRCNXM/zizhan-ota_full-OS3.0.9.0.VLRCNXM-user-15.0-30ba6b19a5.zip'
       coloros_url:
         description: 'ColorOS 移植包直链'
-        required: true
+        required: false
+        default: 'https://gauss-opexcostmanual-cn.allawnfs.com/component-ota/25/10/15/d28d6b144efd405697c47aebfa3f6ef1.zip'
       kernel_source_repo:
         description: '内核源码仓库地址'
-        required: true
+        required: false
+        default: 'LineageOS/android_kernel_xiaomi_sm8450'
       kernel_branch:
         description: '内核分支'
         required: false
-        default: 'lineage-20'
+        default: 'lineage-24.0'
       defconfig_name:
         description: 'defconfig 名'
-        required: true
+        required: false
+        default: 'gki_defconfig'
       device_tree_repo:
         description: '设备树仓库地址'
-        required: true
+        required: false
+        default: 'LineageOS/android_device_xiaomi_zizhan'
+  # 提交 run-port.flag 即可触发，无需点页面
+  push:
+    branches: [main]
+    paths:
+      - 'run-port.flag'
 
 jobs:
   port:
     runs-on: ubuntu-22.04
     timeout-minutes: 300
+    env:
+      BASE_URL: ${{ inputs.base_rom_url || 'https://cdnorg.d.miui.com/OS3.0.9.0.VLRCNXM/zizhan-ota_full-OS3.0.9.0.VLRCNXM-user-15.0-30ba6b19a5.zip' }}
+      COLOROS_URL: ${{ inputs.coloros_url || 'https://gauss-opexcostmanual-cn.allawnfs.com/component-ota/25/10/15/d28d6b144efd405697c47aebfa3f6ef1.zip' }}
+      KREPO: ${{ inputs.kernel_source_repo || 'LineageOS/android_kernel_xiaomi_sm8450' }}
+      KBRANCH: ${{ inputs.kernel_branch || 'lineage-24.0' }}
+      DEFCONFIG: ${{ inputs.defconfig_name || 'gki_defconfig' }}
+      DTREE: ${{ inputs.device_tree_repo || 'LineageOS/android_device_xiaomi_zizhan' }}
 
     steps:
       - uses: actions/checkout@v4
@@ -56,10 +73,9 @@ jobs:
             brotli lz4 xz-utils u-boot-tools
           pip3 install protobuf pyyaml
 
-      # 缓存键：按底包直链的 sha256 前 12 位，同一底包不会重下
       - name: 缓存键
         id: keys
-        run: echo "base=$(printf '%s' '${{ inputs.base_rom_url }}' | sha256sum | cut -c1-12)" >> $GITHUB_OUTPUT
+        run: echo "base=$(printf '%s' "$BASE_URL" | sha256sum | cut -c1-12)" >> $GITHUB_OUTPUT
 
       - name: 恢复底包缓存
         uses: actions/cache@v4
@@ -68,15 +84,15 @@ jobs:
           key: base-rom-${{ steps.keys.outputs.base }}
 
       - name: 下载固件
-        run: bash scripts/download.sh "${{ inputs.base_rom_url }}" "${{ inputs.coloros_url }}"
+        run: bash scripts/download.sh "$BASE_URL" "$COLOROS_URL"
 
       - name: 解包
         run: bash scripts/unpack.sh
 
       - name: 分析内核配置
         env:
-          KERNEL_SOURCE_REPO: ${{ inputs.kernel_source_repo }}
-          KERNEL_BRANCH: ${{ inputs.kernel_branch }}
+          KERNEL_SOURCE_REPO: ${{ env.KREPO }}
+          KERNEL_BRANCH: ${{ env.KBRANCH }}
         run: bash scripts/analyze-kernel.sh
 
       - name: 集成 Root
@@ -85,17 +101,17 @@ jobs:
           ENABLE_ROOT: ${{ env.CFG_ROOT_ENABLE }}
           ROOT_TYPE: ${{ env.CFG_ROOT_TYPE }}
           ROOT_VERSION: ${{ env.CFG_ROOT_VERSION }}
-          KERNEL_SOURCE_REPO: ${{ inputs.kernel_source_repo }}
-          KERNEL_BRANCH: ${{ inputs.kernel_branch }}
-          DEFCONFIG_NAME: ${{ inputs.defconfig_name }}
+          KERNEL_SOURCE_REPO: ${{ env.KREPO }}
+          KERNEL_BRANCH: ${{ env.KBRANCH }}
+          DEFCONFIG_NAME: ${{ env.DEFCONFIG }}
         run: bash scripts/integrate-root.sh
 
       - name: 编译内核
         if: env.CFG_ROOT_ENABLE == 'true' && env.ROOT_INTEGRATED == 'true'
         env:
           ROOT_TYPE: ${{ env.CFG_ROOT_TYPE }}
-          KERNEL_SOURCE_REPO: ${{ inputs.kernel_source_repo }}
-          DEFCONFIG_NAME: ${{ inputs.defconfig_name }}
+          KERNEL_SOURCE_REPO: ${{ env.KREPO }}
+          DEFCONFIG_NAME: ${{ env.DEFCONFIG }}
           DEVICE_MODEL: ${{ env.CFG_DEVICE_MODEL }}
           SYSTEM_NAME: ${{ env.CFG_DEVICE_SYSTEM_NAME }}
         run: bash scripts/build-kernel.sh
@@ -192,13 +208,6 @@ jobs:
         if: steps.verify2.outcome == 'failure' && env.ROLLBACK_NEEDED == 'true'
         run: bash scripts/rollback-fix.sh
 
-      - name: 上传到 123 网盘
-        if: env.CFG_UPLOAD_PAN123 == 'true'
-        env:
-          PAN123_CLIENT_ID: ${{ secrets.PAN123_CLIENT_ID }}
-          PAN123_CLIENT_SECRET: ${{ secrets.PAN123_CLIENT_SECRET }}
-        run: bash scripts/upload-pan123.sh
-
       - name: 上传到 Release
         if: env.CFG_UPLOAD_RELEASE == 'true'
         uses: softprops/action-gh-release@v1
@@ -206,34 +215,7 @@ jobs:
           tag_name: ${{ env.CFG_DEVICE_MODEL }}-${{ env.CFG_DEVICE_SYSTEM_NAME }}-${{ github.run_number }}
           name: "${{ env.CFG_DEVICE_MODEL }} ${{ env.CFG_DEVICE_SYSTEM_NAME }} #${{ github.run_number }}"
           files: |
-            work/output/*.zip
             work/output/*.img
+            work/output/*.zip
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: 上传到 R2
-        if: env.CFG_UPLOAD_R2 == 'true'
-        env:
-          R2_ACCESS_KEY: ${{ secrets.R2_ACCESS_KEY }}
-          R2_SECRET_KEY: ${{ secrets.R2_SECRET_KEY }}
-          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
-          R2_BUCKET: ${{ secrets.R2_BUCKET }}
-        run: bash scripts/upload-r2.sh
-
-      - name: 上传到 Alist
-        if: env.CFG_UPLOAD_ALIST == 'true'
-        env:
-          ALIST_URL: ${{ secrets.ALIST_URL }}
-          ALIST_TOKEN: ${{ secrets.ALIST_TOKEN }}
-          ALIST_PATH: ${{ secrets.ALIST_PATH }}
-        run: bash scripts/upload-alist.sh
-
-      - name: 上传到 Artifact
-        if: env.CFG_UPLOAD_ARTIFACT == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ env.CFG_DEVICE_MODEL }}-${{ env.CFG_DEVICE_SYSTEM_NAME }}
-          path: |
-            work/output/*.zip
-            work/output/*.img
-          retention-days: 7

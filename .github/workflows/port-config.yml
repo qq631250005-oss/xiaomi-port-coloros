@@ -1,36 +1,20 @@
-# ============================================================
-# ColorOS 移植配置
-# ============================================================
-
 device:
-  # 机型代号
   model: "zizhan"
-  # 系统名
   system_name: "ColorOS"
-  # 挖孔坐标（留空跳过）
   punch_hole_position: ""
-  # 芯片平台（留空自动检测）
   soc_model: "SM8475"
-  # 序列号（留空自动读取）
   serial_no: ""
 
 root:
-  # 先不开 Root：跳过内核编译（省 40 分钟，且避开 defconfig 不合并 vendor 片段的坑）
-  # 用 zizhan 现有 boot/vendor_boot（Lineage 已验证可启动），只换 super
   enable: false
-  # Root 方案：kernelsu-next / kernelsu
   type: "kernelsu-next"
-  # KernelSU 版本（留空用最新）
   version: ""
 
 kernel_patch:
-  # MTK BPF 补丁（高通必须关）
   enable_bpf: false
 
 pack:
-  # 打包模式：zip / super / both
   mode: "super"
-  # super 分区大小（字节）— zizhan 实测 0x220000000
   super_size: "9126805504"
 
 debloat:
@@ -84,9 +68,10 @@ patch:
   first_api_level: true
   openid: true
 
+# 成品只发 Release（Artifact / 网盘 / R2 全关，省 9GB 重复上传）
 upload:
   pan123: false
   release: true
   r2: false
   alist: false
-  artifact: true
+  artifact: false

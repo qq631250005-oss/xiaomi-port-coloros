@@ -146,6 +146,11 @@ jobs:
       - name: 修复 fstab
         run: bash scripts/fix-fstab.sh
 
+      - name: 硬件侧取底包
+        env:
+          HW_PARTS: vendor odm vendor_dlkm
+        run: bash scripts/hwbase.sh
+
       - name: 打包
         env:
           SKIP_PARTS: 'my_stock'

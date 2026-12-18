@@ -33,13 +33,18 @@ IMG_BASE="${DEVICE}-${SYSTEM_NAME}-A${ANDROID_VER:-15}-$(date +%y%m%d)"
 to_mb() { echo $(( ($(stat -c %s "$1" 2> /dev/null || echo 0) + 1048575) / 1048576 )); }
 note "env" "allow=[$ALLOW] skip=[$SKIP_PARTS]"
 
+# mkfs.erofs 只有以 root 运行才能把 security.selinux / security.capability 写进镜像，
+# 非 root 打出来的 vendor/system 会丢 xattr，刷进去后一堆服务起不来。
+SUDO=""
+if sudo -n true 2> /dev/null; then SUDO="sudo -E"; fi
+
 # ---------- 准备可用的 mkfs.erofs ----------
 MKFS=""
 probe_erofs() {
   local bin=$1
   [ -x "$bin" ] || command -v "$bin" > /dev/null 2>&1 || return 1
   T=$(mktemp -d); mkdir -p "$T/x"; echo t > "$T/x/f"
-  if "$bin" "$T/t1.img" "$T/x" > "$T/l1" 2>&1; then MKFS=$bin; rm -rf "$T"; return 0; fi
+  if $SUDO "$bin" "$T/t1.img" "$T/x" > "$T/l1" 2>&1; then MKFS=$bin; rm -rf "$T"; return 0; fi
   rm -rf "$T"
   return 1
 }
@@ -66,24 +71,32 @@ else
   fi
 fi
 
+REPACKED=""
 cd coloros
 for dir in */; do
   name="${dir%/}"
   case " $ALLOW " in *" $name "*) ;; *) continue ;; esac
   case " $SKIP_PARTS " in *" $name "*) echo ">>> 跳过 $name"; continue ;; esac
-  if [ ! -d "$name" ]; then continue; fi
-  if [ -f "$name.img" ]; then echo ">>> $name.img 已存在"; continue; fi
+  [ -d "$name" ] || continue
+  # 关键：只要解成了目录，就必须用目录重打。
+  # 原逻辑是“$name.img 已存在就 continue”，导致目录里的所有补丁（fstab、build.prop、debloat）全部白改。
+  rm -f "$name.img"
   echo ">>> 打包 $name"
-  if "$MKFS" -zlz4 --mount-point="/$name" "$name.img" "$name" > "../$LOG_DIR/$name.log" 2>&1; then
+  if $SUDO "$MKFS" -zlz4 --mount-point="/$name" "$name.img" "$name" > "../$LOG_DIR/$name.log" 2>&1; then
+    $SUDO chown "$(id -u):$(id -g)" "$name.img" 2> /dev/null || true
     echo "    erofs OK $(to_mb "$name.img")MB"
-  elif "$MKFS" "$name.img" "$name" > "../$LOG_DIR/$name.log" 2>&1; then
+    REPACKED="$REPACKED $name"
+  elif $SUDO "$MKFS" "$name.img" "$name" > "../$LOG_DIR/$name.log" 2>&1; then
+    $SUDO chown "$(id -u):$(id -g)" "$name.img" 2> /dev/null || true
     echo "    erofs OK（无 lz4/mount-point）$(to_mb "$name.img")MB"
+    REPACKED="$REPACKED $name"
   else
     err "pk-$name" "$(tail -3 "../$LOG_DIR/$name.log" | tr '\n' ' ' | cut -c1-700)"
     exit 1
   fi
 done
 cd ..
+note "repacked" "重打包:[$REPACKED]"
 
 # ---------- 导出镜像到 output（单个分区刷入，不用 lpmake） ----------
 cd coloros

@@ -68,6 +68,9 @@ jobs:
           done
           pip3 install protobuf pyyaml
 
+      - name: 准备 erofs 1.8
+        run: bash scripts/erofs-tool.sh
+
       - name: 缓存键
         id: keys
         run: echo "base=$(printf '%s' "$BASE_URL" | sha256sum | cut -c1-12)" >> $GITHUB_OUTPUT

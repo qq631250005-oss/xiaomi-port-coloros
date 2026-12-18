@@ -1,3 +1,160 @@
+name: Port ColorOS
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_rom_url:
+        required: false
+        default: 'https://cdnorg.d.miui.com/OS3.0.9.0.VLRCNXM/zizhan-ota_full-OS3.0.9.0.VLRCNXM-user-15.0-30ba6b19a5.zip'
+      coloros_url:
+        required: false
+        default: 'https://gauss-opexcostmanual-cn.allawnfs.com/component-ota/25/10/15/d28d6b144efd405697c47aebfa3f6ef1.zip'
+      kernel_source_repo:
+        required: false
+        default: 'LineageOS/android_kernel_xiaomi_sm8450'
+      kernel_branch:
+        required: false
+        default: 'lineage-24.0'
+      defconfig_name:
+        required: false
+        default: 'gki_defconfig'
+      device_tree_repo:
+        required: false
+        default: 'LineageOS/android_device_xiaomi_zizhan'
+  push:
+    branches: [main]
+    paths:
+      - 'run-port.flag'
+
+permissions:
+  contents: write
+
+jobs:
+  port:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 300
+    env:
+      BASE_URL: ${{ inputs.base_rom_url || 'https://cdnorg.d.miui.com/OS3.0.9.0.VLRCNXM/zizhan-ota_full-OS3.0.9.0.VLRCNXM-user-15.0-30ba6b19a5.zip' }}
+      COLOROS_URL: ${{ inputs.coloros_url || 'https://gauss-opexcostmanual-cn.allawnfs.com/component-ota/25/10/15/d28d6b144efd405697c47aebfa3f6ef1.zip' }}
+      KREPO: ${{ inputs.kernel_source_repo || 'LineageOS/android_kernel_xiaomi_sm8450' }}
+      KBRANCH: ${{ inputs.kernel_branch || 'lineage-24.0' }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 读取配置
+        run: |
+          python3 - << 'PYEOF'
+          import yaml, os
+          cfg = yaml.safe_load(open('.github/workflows/port-config.yml'))
+          with open(os.environ['GITHUB_ENV'], 'a') as f:
+              def walk(prefix, d):
+                  for k, v in d.items():
+                      key = f"{prefix}_{k}".upper() if prefix else k.upper()
+                      if isinstance(v, dict):
+                          walk(key, v)
+                      else:
+                          f.write(f"CFG_{key}={v}\n")
+              walk("", cfg)
+          PYEOF
+
+      # 包名不一定存在，逐个装，单个失败不影响整体
+      - name: 安装依赖
+        run: |
+          sudo apt update
+          for p in python3 python3-pip unzip zip aria2 android-sdk-libsparse-utils \
+                   erofs-utils simg2img img2simg brotli lz4 xz-utils; do
+            sudo apt install -y "$p" || echo "跳过 $p"
+          done
+          pip3 install protobuf pyyaml
+
+      - name: 缓存键
+        id: keys
+        run: echo "base=$(printf '%s' "$BASE_URL" | sha256sum | cut -c1-12)" >> $GITHUB_OUTPUT
+
+      - name: 恢复底包缓存
+        uses: actions/cache@v4
+        with:
+          path: work/download/base.zip
+          key: base-rom-${{ steps.keys.outputs.base }}
+
+      - name: 下载固件
+        run: bash scripts/download.sh "$BASE_URL" "$COLOROS_URL"
+
+      - name: 解包
+        run: bash scripts/unpack.sh
+
+      - name: 分析内核配置
+        env:
+          KERNEL_SOURCE_REPO: ${{ env.KREPO }}
+          KERNEL_BRANCH: ${{ env.KBRANCH }}
+        run: bash scripts/analyze-kernel.sh
+
+      - name: 合并分区
+        run: bash scripts/merge-partitions.sh
+
+      - name: 精简 APP
+        env:
+          DEBLOAT_AD: ${{ env.CFG_DEBLOAT_AD }}
+          DEBLOAT_APP_MARKET: ${{ env.CFG_DEBLOAT_APP_MARKET }}
+          DEBLOAT_GAME_CENTER: ${{ env.CFG_DEBLOAT_GAME_CENTER }}
+          DEBLOAT_BROWSER: ${{ env.CFG_DEBLOAT_BROWSER }}
+          DEBLOAT_CONTENT_EXT: ${{ env.CFG_DEBLOAT_CONTENT_EXT }}
+          DEBLOAT_THEME_STORE: ${{ env.CFG_DEBLOAT_THEME_STORE }}
+          DEBLOAT_VOICE_ASSISTANT: ${{ env.CFG_DEBLOAT_VOICE_ASSISTANT }}
+          DEBLOAT_MUSIC: ${{ env.CFG_DEBLOAT_MUSIC }}
+          DEBLOAT_VIDEO: ${{ env.CFG_DEBLOAT_VIDEO }}
+          DEBLOAT_FEEDBACK: ${{ env.CFG_DEBLOAT_FEEDBACK }}
+          DEBLOAT_OTA: ${{ env.CFG_DEBLOAT_OTA }}
+        run: bash scripts/debloat.sh
+
+      - name: 替换默认应用
+        env:
+          REPLACE_BROWSER: ${{ env.CFG_REPLACE_BROWSER_ENABLE }}
+          REPLACE_BROWSER_URL: ${{ env.CFG_REPLACE_BROWSER_URL }}
+          REPLACE_GALLERY: ${{ env.CFG_REPLACE_GALLERY_ENABLE }}
+          REPLACE_GALLERY_URL: ${{ env.CFG_REPLACE_GALLERY_URL }}
+          REPLACE_FILE_MANAGER: ${{ env.CFG_REPLACE_FILE_MANAGER_ENABLE }}
+          REPLACE_FILE_MANAGER_URL: ${{ env.CFG_REPLACE_FILE_MANAGER_URL }}
+        run: bash scripts/replace-apps.sh
+
+      - name: 系统级修复
+        env:
+          FIX_OPENID: ${{ env.CFG_FIX_OPENID }}
+          FIX_SELINUX: ${{ env.CFG_FIX_SELINUX }}
+          FIX_AUDIO: ${{ env.CFG_FIX_AUDIO }}
+          FIX_VIBRATOR: ${{ env.CFG_FIX_VIBRATOR }}
+          FIX_HDR: ${{ env.CFG_FIX_HDR }}
+          FIX_WECHAT_SCAN: ${{ env.CFG_FIX_WECHAT_SCAN }}
+          FIX_WALLPAPER: ${{ env.CFG_FIX_WALLPAPER }}
+          FIX_COLOR_TEMP: ${{ env.CFG_FIX_COLOR_TEMP }}
+          FIX_NFC: ${{ env.CFG_FIX_NFC }}
+          FIX_MODEM: ${{ env.CFG_FIX_MODEM }}
+        run: bash scripts/system-fixes.sh
+
+      - name: 应用机型补丁
+        env:
+          DEVICE_MODEL: ${{ env.CFG_DEVICE_MODEL }}
+          PUNCH_HOLE_POSITION: ${{ env.CFG_DEVICE_PUNCH_HOLE_POSITION }}
+          SOC_MODEL: ${{ env.CFG_DEVICE_SOC_MODEL }}
+          SERIAL_NO: ${{ env.CFG_DEVICE_SERIAL_NO }}
+          REPLACE_SELINUX: ${{ env.CFG_PATCH_REPLACE_SELINUX }}
+          PATCH_FIRST_API_LEVEL: ${{ env.CFG_PATCH_FIRST_API_LEVEL }}
+          PATCH_OPENID: ${{ env.CFG_PATCH_OPENID }}
+        run: bash scripts/apply-patches.sh
+
+      - name: 修复 fstab
+        run: bash scripts/fix-fstab.sh
+
+      - name: 硬件侧取底包
+        env:
+          HW_PARTS: vendor odm vendor_dlkm
+          REPACK_HW_PARTS: vendor
+        run: bash scripts/hwbase.sh
+
+      - name: 注入 my_* 挂载
+        run: bash scripts/fstab-mount.sh
+
       - name: 打包
         env:
           SKIP_PARTS: 'my_stock'
@@ -5,3 +162,17 @@
           DEVICE_MODEL: ${{ env.CFG_DEVICE_MODEL }}
           SYSTEM_NAME: ${{ env.CFG_DEVICE_SYSTEM_NAME }}
         run: bash scripts/pack.sh
+
+      - name: 验证镜像
+        continue-on-error: true
+        run: bash scripts/verify.sh
+
+      - name: 上传到 Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.CFG_DEVICE_MODEL }}-${{ env.CFG_DEVICE_SYSTEM_NAME }}-${{ github.run_number }}
+          name: "${{ env.CFG_DEVICE_MODEL }} ${{ env.CFG_DEVICE_SYSTEM_NAME }} #${{ github.run_number }}"
+          files: |
+            work/output/*.img
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

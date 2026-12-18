@@ -149,7 +149,11 @@ jobs:
       - name: 硬件侧取底包
         env:
           HW_PARTS: vendor odm vendor_dlkm
+          REPACK_HW_PARTS: vendor
         run: bash scripts/hwbase.sh
+
+      - name: 注入 my_* 挂载
+        run: bash scripts/fstab-mount.sh
 
       - name: 打包
         env:
